@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { GitCompare, Plus, X } from 'lucide-react'
 import type { getComparisonMetadata } from '@/lib/cve-comparison'
 import { CVE_EXAMPLES, normalizeCveId } from '@/lib/cve-search'
@@ -51,7 +51,8 @@ export default function ComparePage() {
   const [query, setQuery] = useState('')
   const [adding, setAdding] = useState<ComparisonEntry | null>(null)
   const [error, setError] = useState('')
-  const [exampleFailed, setExampleFailed] = useState(false)
+  const [failedExamples, setFailedExamples] = useState<string[]>([])
+  const removedExamples = useRef(new Set<ComparisonEntry>())
 
   useEffect(() => {
     const controller = new AbortController()
@@ -62,13 +63,19 @@ export default function ComparePage() {
           setEntries((current) => current.map((item) => item === entry ? { ...entry, cve } : item))
         })
         .catch(() => {
-          if (controller.signal.aborted) return
+          if (controller.signal.aborted || removedExamples.current.has(entry)) return
           setEntries((current) => current.filter((item) => item !== entry))
-          setExampleFailed(true)
+          setFailedExamples((current) => [...current, entry.id])
         })
     }
     return () => controller.abort()
   }, [])
+
+  function removeEntry(entry: ComparisonEntry) {
+    if (!entry.cve) removedExamples.current.add(entry)
+    setEntries((current) => current.filter((item) => item.id !== entry.id))
+    setFailedExamples((current) => current.filter((id) => id !== entry.id))
+  }
 
   async function addCve(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -91,6 +98,7 @@ export default function ComparePage() {
       const cve = await fetchComparison(id)
       setEntries((current) => current.map((item) => item === entry ? { ...entry, cve } : item))
       setQuery((current) => current === query ? '' : current)
+      setFailedExamples((current) => current.filter((failedId) => failedId !== id))
     } catch (cause) {
       setEntries((current) => current.filter((item) => item !== entry))
       setError(cause instanceof Error ? cause.message : 'CVE 비교 자료를 불러오지 못했습니다.')
@@ -127,7 +135,7 @@ export default function ComparePage() {
         </button>
       </form>
       {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
-      {exampleFailed && (
+      {failedExamples.length > 0 && (
         <p role="status" className="mt-3 text-sm text-muted-foreground">
           일부 예시 CVE를 불러오지 못했습니다. CVE ID로 다시 조회할 수 있습니다.
         </p>
@@ -154,7 +162,7 @@ export default function ComparePage() {
                       </a>
                       <button
                         type="button"
-                        onClick={() => setEntries((current) => current.filter((item) => item.id !== entry.id))}
+                        onClick={() => removeEntry(entry)}
                         aria-label={entry.id + ' 제거'}
                         disabled={entry === adding}
                         className="text-muted-foreground hover:text-destructive disabled:opacity-50"

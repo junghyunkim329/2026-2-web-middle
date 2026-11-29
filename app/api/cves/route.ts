@@ -1,3 +1,4 @@
+import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import {
   blockGeminiForCurrentProviderDay,
@@ -7,7 +8,7 @@ import {
 } from '@/lib/ai-store'
 import { buildCveAnalysisInput, analysisSourceKey, matchSavedAnalysis } from '@/lib/analysis-service'
 import { route } from '@/lib/api'
-import { getCurrentUser } from '@/lib/auth'
+import { getCurrentUser, SESSION_COOKIE } from '@/lib/auth'
 import { getComparisonMetadata, MAX_COMPARISON_PRODUCTS, readEpssScore } from '@/lib/cve-comparison'
 import { localizeCveDescription } from '@/lib/cve-translation'
 import { translateCveDescription } from '@/lib/gemini'
@@ -56,14 +57,14 @@ function pickPrimaryMetric(metrics: NvdMetric[] | undefined) {
 
 async function localizeDescription(
   { result, sourceLanguage }: NvdCveCacheDoc,
-  aiCache: Awaited<ReturnType<typeof getCveAiCache>>,
+  getCache: typeof getCveAiCache,
 ) {
   return localizeCveDescription({
     cveId: result.id,
     description: result.description,
     sourceLanguage: sourceLanguage ?? null,
     dependencies: {
-      getCache: async () => aiCache,
+      getCache,
       saveTranslation: (id, source, translation) =>
         saveCveAiCache(id, { translationSource: source, translationKo: translation }),
       isBlocked: isGeminiBlocked,
@@ -103,11 +104,13 @@ export const GET = route(async (request) => {
   }
 
   const { nvdCveCache } = await collections()
-  const [cached, user, aiCache] = await Promise.all([
-    nvdCveCache.findOne({ cveId: id }),
-    compare ? null : getCurrentUser(),
-    compare ? null : getCveAiCache(id),
-  ])
+  const authLookup = compare ? null : getCurrentUser()
+  const aiLookup = compare ? null : cookies().then((store) =>
+    store.get(SESSION_COOKIE)?.value ? getCveAiCache(id) : undefined,
+  )
+  // Each original promise still rejects when awaited by the part of the response that needs it.
+  void authLookup?.catch(() => {})
+  void aiLookup?.catch(() => {})
 
   async function respond(record: NvdCveCacheDoc, fromCache: boolean) {
     const { result, comparison } = record
@@ -133,9 +136,16 @@ export const GET = route(async (request) => {
       })
     }
 
+    const user = await authLookup
+    let cacheRead: ReturnType<typeof getCveAiCache> | undefined
+    const getCache: typeof getCveAiCache = async (cveId) => {
+      const preloadedCache = await aiLookup
+      return preloadedCache === undefined ? (cacheRead ??= getCveAiCache(cveId)) : preloadedCache
+    }
+
     const input = buildCveAnalysisInput(result)
-    const analysis = user ? matchSavedAnalysis(aiCache, input, analysisSourceKey(input)) : null
-    const localized = await localizeDescription(record, aiCache)
+    const analysis = user ? matchSavedAnalysis(await getCache(result.id), input, analysisSourceKey(input)) : null
+    const localized = await localizeDescription(record, getCache)
     return NextResponse.json(
       {
         cve: { ...result, ...localized, references: publicReferences(result.references) },
@@ -147,6 +157,7 @@ export const GET = route(async (request) => {
     )
   }
 
+  const cached = await nvdCveCache.findOne({ cveId: id })
   if (cached && cached.expiresAt.getTime() > Date.now() && (!compare || cached.comparison)) {
     return respond(cached, true)
   }
