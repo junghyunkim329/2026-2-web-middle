@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { CveAnalysis } from './analysis-result.ts'
 import { GeminiApiError, type CveAnalysisInput } from './gemini.ts'
 
@@ -10,6 +11,8 @@ type Reservation = {
 type AnalysisCache = {
   analysisSourceKey?: string
   analysis?: CveAnalysis
+  translationSource?: string
+  translationKo?: string
 } | null
 
 type AnalysisDependencies<UserId> = {
@@ -30,6 +33,33 @@ export class AnalysisServiceError extends Error {
     this.name = 'AnalysisServiceError'
     this.code = code
   }
+}
+
+export function buildCveAnalysisInput(cve: CveAnalysisInput): CveAnalysisInput {
+  return {
+    id: cve.id,
+    description: cve.description,
+    cvss: cve.cvss
+      ? { score: cve.cvss.score, severity: cve.cvss.severity, vector: cve.cvss.vector }
+      : null,
+    weaknesses: cve.weaknesses,
+  }
+}
+
+export function analysisSourceKey(cve: CveAnalysisInput) {
+  return createHash('sha256').update(JSON.stringify(cve)).digest('hex')
+}
+
+export function matchSavedAnalysis(cache: AnalysisCache, cve: CveAnalysisInput, sourceKey: string) {
+  if (!cache?.analysis) return null
+  if (cache.analysisSourceKey === sourceKey) return cache.analysis
+
+  // Older CVE cache entries used the translated description as the input.
+  if (cache.translationSource === cve.description && cache.translationKo) {
+    const oldKey = analysisSourceKey({ ...cve, description: cache.translationKo })
+    if (cache.analysisSourceKey === oldKey) return cache.analysis
+  }
+  return null
 }
 
 export async function runCveAnalysis<UserId>({
@@ -57,8 +87,9 @@ export async function runCveAnalysis<UserId>({
 
   try {
     const cached = await dependencies.getCache(cve.id)
-    if (cached?.analysisSourceKey === sourceKey && cached.analysis) {
-      return { analysis: cached.analysis, remaining: reservation.remaining, cached: true }
+    const storedAnalysis = matchSavedAnalysis(cached, cve, sourceKey)
+    if (storedAnalysis) {
+      return { analysis: storedAnalysis, remaining: reservation.remaining, cached: true }
     }
 
     const analysis = await dependencies.analyze(cve)

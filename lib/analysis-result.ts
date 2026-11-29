@@ -1,3 +1,5 @@
+import { normalizeCveId } from './cve-search.ts'
+
 export type CveAnalysis = {
   summary: string
   attackConditions: string[]
@@ -35,8 +37,8 @@ export function validateAnalysisRequest(value: unknown) {
   if (!isRecord(value) || Object.keys(value).some((key) => key !== 'cveId')) {
     throw new AnalysisValidationError('요청 형식이 올바르지 않습니다.')
   }
-  const cveId = typeof value.cveId === 'string' ? value.cveId.trim().toUpperCase() : ''
-  if (!/^CVE-\d{4}-\d{4,}$/.test(cveId)) {
+  const cveId = normalizeCveId(value.cveId)
+  if (!cveId) {
     throw new AnalysisValidationError('올바른 CVE ID가 필요합니다.')
   }
   return { cveId }

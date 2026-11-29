@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import {
   blockGeminiForCurrentProviderDay,
   getCveAiCache,
@@ -8,7 +7,7 @@ import {
   saveCveAiCache,
 } from '@/lib/ai-store'
 import { AnalysisValidationError, validateAnalysisRequest } from '@/lib/analysis-result'
-import { AnalysisServiceError, runCveAnalysis } from '@/lib/analysis-service'
+import { AnalysisServiceError, analysisSourceKey, buildCveAnalysisInput, runCveAnalysis } from '@/lib/analysis-service'
 import { json, readJsonBody, requireUser, route } from '@/lib/api'
 import { analyzeCve } from '@/lib/gemini'
 import { collections } from '@/lib/mongodb'
@@ -27,20 +26,12 @@ export const POST = route(async (request) => {
 
   const { nvdCveCache } = await collections()
   const cachedCve = await nvdCveCache.findOne({ cveId })
-  if (!cachedCve) {
+  if (!cachedCve || cachedCve.expiresAt.getTime() <= Date.now()) {
     throw new HttpError(404, '먼저 해당 CVE를 검색해주세요.')
   }
 
-  const cve = cachedCve.result
-  const analysisInput = {
-    id: cve.id,
-    description: cve.description,
-    cvss: cve.cvss
-      ? { score: cve.cvss.score, severity: cve.cvss.severity, vector: cve.cvss.vector }
-      : null,
-    weaknesses: cve.weaknesses,
-  }
-  const sourceKey = createHash('sha256').update(JSON.stringify(analysisInput)).digest('hex')
+  const analysisInput = buildCveAnalysisInput(cachedCve.result)
+  const sourceKey = analysisSourceKey(analysisInput)
 
   try {
     const result = await runCveAnalysis({

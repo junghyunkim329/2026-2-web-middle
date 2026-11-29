@@ -1,32 +1,15 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { Search, Sparkles } from 'lucide-react'
+import type { CveAnalysis } from '@/lib/analysis-result'
+import { CVE_EXAMPLES, normalizeCveId, updateCveHistory } from '@/lib/cve-search'
+import type { NvdCveResult } from '@/lib/mongodb'
 
-type CveResult = {
-  id: string
-  description: string
-  translationFailed: boolean
-  published: string
-  lastModified: string
-  status: string | null
-  cvss: {
-    score: number | null
-    severity: string | null
-    version: string | null
-    vector: string | null
-  } | null
-  weaknesses: string[]
-  references: { url: string; source?: string }[]
-}
+type AnalysisStatus = 'completed' | 'pending' | 'login_required'
 
-type CveAnalysis = {
-  summary: string
-  attackConditions: string[]
-  impact: string[]
-  mitigations: string[]
-  caution: string
-}
+const HISTORY_KEY = 'cvehub:search-history'
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium' }).format(new Date(value))
@@ -34,36 +17,63 @@ function formatDate(value: string) {
 
 export function AiSearch() {
   const [query, setQuery] = useState('')
-  const [result, setResult] = useState<CveResult | null>(null)
+  const [result, setResult] = useState<NvdCveResult | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
   const [analysis, setAnalysis] = useState<CveAnalysis | null>(null)
+  const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>('login_required')
+  const [history, setHistory] = useState<string[]>([])
+  const lookupVersion = useRef(0)
   const [analysisError, setAnalysisError] = useState('')
   const [analyzing, setAnalyzing] = useState(false)
   const [remainingAnalyses, setRemainingAnalyses] = useState<number | null>(null)
   const [analysisBlocked, setAnalysisBlocked] = useState(false)
   const references = [...new Map((result?.references ?? []).map((reference) => [reference.url, reference])).values()]
 
-  async function searchCve(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const id = query.trim()
-    if (!id) {
-      setError('CVE ID를 입력해주세요.')
-      setResult(null)
-      return
+  useEffect(() => {
+    try {
+      setHistory(updateCveHistory(JSON.parse(sessionStorage.getItem(HISTORY_KEY) ?? '[]')))
+    } catch {
+      // Search still works when browser storage is disabled.
     }
+  }, [])
 
-    setLoading(true)
-    setError('')
+  async function searchCve(value: string) {
+    if (loading) return
+    const id = normalizeCveId(value)
+    const version = ++lookupVersion.current
     setResult(null)
     setAnalysis(null)
     setAnalysisError('')
+    if (!id) {
+      setError('CVE ID 형식으로 입력해주세요. 예: CVE-2024-3094')
+      return
+    }
+
+    setQuery(id)
+    setLoading(true)
+    setError('')
     try {
       const response = await fetch(`/api/cves?id=${encodeURIComponent(id)}`)
-      const data = (await response.json()) as { cve?: CveResult; error?: string }
+      const data = (await response.json()) as {
+        cve?: NvdCveResult
+        analysis?: CveAnalysis | null
+        analysisStatus?: AnalysisStatus
+        error?: string
+      }
       if (!response.ok) throw new Error(data.error ?? 'CVE 조회에 실패했습니다.')
       if (!data.cve) throw new Error('NVD에서 올바른 응답을 받지 못했습니다.')
+      if (version !== lookupVersion.current) return
       setResult(data.cve)
+      setAnalysis(data.analysis ?? null)
+      setAnalysisStatus(data.analysisStatus ?? 'login_required')
+      const nextHistory = updateCveHistory(history, data.cve.id)
+      setHistory(nextHistory)
+      try {
+        sessionStorage.setItem(HISTORY_KEY, JSON.stringify(nextHistory))
+      } catch {
+        // Keep the in-memory history for the current page.
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'CVE 조회 중 오류가 발생했습니다.')
     } finally {
@@ -72,8 +82,9 @@ export function AiSearch() {
   }
 
   async function requestAnalysis() {
-    if (!result || analyzing || analysisBlocked || remainingAnalyses === 0) return
+    if (!result || analysisStatus !== 'pending' || analyzing || analysisBlocked || remainingAnalyses === 0) return
 
+    const version = lookupVersion.current
     setAnalyzing(true)
     setAnalysisError('')
     try {
@@ -97,10 +108,15 @@ export function AiSearch() {
       if (!data.analysis || typeof data.remaining !== 'number') {
         throw new Error('AI 분석 응답 형식이 올바르지 않습니다.')
       }
-      setAnalysis(data.analysis)
       setRemainingAnalyses(data.remaining)
+      if (version === lookupVersion.current) {
+        setAnalysis(data.analysis)
+        setAnalysisStatus('completed')
+      }
     } catch (cause) {
-      setAnalysisError(cause instanceof Error ? cause.message : 'AI 추가 분석 중 오류가 발생했습니다.')
+      if (version === lookupVersion.current) {
+        setAnalysisError(cause instanceof Error ? cause.message : 'AI 추가 분석 중 오류가 발생했습니다.')
+      }
     } finally {
       setAnalyzing(false)
     }
@@ -109,7 +125,10 @@ export function AiSearch() {
   return (
     <div className="mx-auto max-w-2xl">
       <form
-        onSubmit={searchCve}
+        onSubmit={(event) => {
+          event.preventDefault()
+          void searchCve(query)
+        }}
         className="flex gap-2 rounded-xl border border-border bg-card p-2 text-left shadow-lg shadow-black/20"
       >
         <label className="relative min-w-0 flex-1">
@@ -120,6 +139,7 @@ export function AiSearch() {
             onChange={(event) => setQuery(event.target.value)}
             placeholder="CVE-2024-3094"
             autoComplete="off"
+            maxLength={32}
             className="h-12 w-full rounded-lg bg-background pl-10 pr-3 font-mono text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-primary"
           />
         </label>
@@ -135,6 +155,28 @@ export function AiSearch() {
       <p className="mt-3 text-center text-xs text-muted-foreground">
         NVD 데이터베이스에서 CVE ID로 검색합니다.
       </p>
+
+      <div className="mt-4 space-y-2 text-left">
+        {[
+          { label: '예시 CVE', ids: CVE_EXAMPLES },
+          { label: '최근 검색', ids: history },
+        ].filter(({ ids }) => ids.length > 0).map(({ label, ids }) => (
+          <div key={label} role="group" aria-label={label} className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground">{label}</span>
+            {ids.map((id) => (
+              <button
+                key={id}
+                type="button"
+                disabled={loading}
+                onClick={() => void searchCve(id)}
+                className="rounded border border-border px-2 py-1 font-mono text-xs text-foreground hover:border-primary disabled:opacity-50"
+              >
+                {id}
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
 
       <div className="mt-6 text-left" aria-live="polite">
         {error && (
@@ -196,25 +238,34 @@ export function AiSearch() {
               NVD에서 상세 정보 보기 ↗
             </a>
             <div className="mt-5 border-t border-border pt-5">
+              <p className="mb-3 text-sm font-semibold text-foreground">
+                {analysisStatus === 'completed' ? '분석 완료' :
+                  analysisStatus === 'pending' ? 'AI 분석 필요' : 'AI 분석은 로그인 후 확인할 수 있습니다.'}
+              </p>
+              {analysisStatus === 'login_required' && (
+                <Link href="/login" className="text-xs text-primary hover:underline">로그인</Link>
+              )}
               <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={requestAnalysis}
-                  disabled={analyzing || analysisBlocked || remainingAnalyses === 0}
-                  className="inline-flex items-center gap-2 rounded-lg border border-primary/50 bg-primary/10 px-4 py-2 text-sm font-semibold text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Sparkles className="size-4" />
-                  {analyzing ? 'AI 분석 중' : 'AI로 추가 분석하기'}
-                </button>
-                {remainingAnalyses !== null && (
+                {analysisStatus === 'pending' && (
+                  <button
+                    type="button"
+                    onClick={requestAnalysis}
+                    disabled={analyzing || analysisBlocked || remainingAnalyses === 0}
+                    className="inline-flex items-center gap-2 rounded-lg border border-primary/50 bg-primary/10 px-4 py-2 text-sm font-semibold text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Sparkles className="size-4" />
+                    {analyzing ? 'AI 분석 중' : 'AI로 추가 분석하기'}
+                  </button>
+                )}
+                {analysisStatus === 'pending' && remainingAnalyses !== null && (
                   <span className="text-xs text-muted-foreground">
                     오늘 남은 횟수 {remainingAnalyses}/5
                   </span>
                 )}
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">
-                로그인 사용자만 이용할 수 있으며 하루 5회로 제한됩니다.
-              </p>
+              {analysisStatus === 'pending' && (
+                <p className="mt-2 text-xs text-muted-foreground">새 AI 분석은 하루 5회까지 요청할 수 있습니다.</p>
+              )}
               {analysisError && (
                 <p role="alert" className="mt-3 text-sm text-destructive">
                   {analysisError}

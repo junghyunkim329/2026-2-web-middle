@@ -1,4 +1,5 @@
-import { MongoServerError, type ObjectId } from 'mongodb'
+import { MongoServerError, type ObjectId, type WithId } from 'mongodb'
+import { getActiveSessionLookup } from '@/lib/auth'
 import { createAiStore, type AiStoreBackend } from '@/lib/ai-store-core'
 import { collections, type CveAiCacheDoc } from '@/lib/mongodb'
 
@@ -64,6 +65,35 @@ export const blockGeminiForCurrentProviderDay = store.blockGeminiForCurrentProvi
 export async function getCveAiCache(cveId: string) {
   const { cveAiCache } = await collections()
   return cveAiCache.findOne({ cveId })
+}
+
+export async function getSignedInCveCache(cveId: string) {
+  const lookup = await getActiveSessionLookup()
+  if (!lookup) return null
+
+  const { filter, sessionCollections: { sessions, users, cveAiCache } } = lookup
+  return sessions.aggregate<{ aiCache: WithId<CveAiCacheDoc> | null }>([
+    { $match: filter },
+    { $limit: 1 },
+    {
+      $lookup: {
+        from: users.collectionName,
+        localField: 'userId',
+        foreignField: '_id',
+        pipeline: [{ $project: { _id: 1 } }],
+        as: 'user',
+      },
+    },
+    { $match: { 'user.0': { $exists: true } } },
+    {
+      $lookup: {
+        from: cveAiCache.collectionName,
+        pipeline: [{ $match: { cveId } }, { $limit: 1 }],
+        as: 'aiCache',
+      },
+    },
+    { $project: { _id: 0, aiCache: { $ifNull: [{ $arrayElemAt: ['$aiCache', 0] }, null] } } },
+  ]).next()
 }
 
 export async function saveCveAiCache(

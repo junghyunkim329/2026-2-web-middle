@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { GeminiApiError } from './gemini.ts'
-import { AnalysisServiceError, runCveAnalysis } from './analysis-service.ts'
+import { AnalysisServiceError, analysisSourceKey, matchSavedAnalysis, runCveAnalysis } from './analysis-service.ts'
 
 const analysis = {
   summary: '요약',
@@ -31,6 +31,25 @@ test('a cached analysis still consumes one user use but avoids Gemini', async ()
   })
 
   assert.deepEqual(result, { analysis, remaining: 4, cached: true })
+})
+
+test('stored analysis matches the same original or previously translated input', () => {
+  const current = { id: 'CVE-2026-1000', description: 'Source description', cvss: null, weaknesses: [] }
+  const translation = '한국어 설명'
+  const cache = {
+    analysis,
+    analysisSourceKey: analysisSourceKey({ ...current, description: translation }),
+    translationSource: current.description,
+    translationKo: translation,
+  }
+
+  assert.deepEqual(matchSavedAnalysis(cache, current, analysisSourceKey(current)), analysis)
+  const changed = { ...current, weaknesses: ['CWE-79'] }
+  assert.equal(matchSavedAnalysis(cache, changed, analysisSourceKey(changed)), null)
+  assert.deepEqual(
+    matchSavedAnalysis({ ...cache, analysisSourceKey: analysisSourceKey(current) }, current, analysisSourceKey(current)),
+    analysis,
+  )
 })
 
 test('a failed Gemini analysis refunds the reserved use', async () => {
