@@ -1,5 +1,6 @@
 import { MongoClient, type Db, type ObjectId } from 'mongodb'
 import type { CveAnalysis } from '@/lib/analysis-result'
+import type { getComparisonMetadata } from '@/lib/cve-comparison'
 
 // ── 컬렉션 문서 타입 ────────────────────────────────────────────
 // _id는 MongoDB가 자동으로 붙이므로 적지 않는다. (조회 결과는 WithId<…> 타입)
@@ -74,6 +75,8 @@ export type NvdCveResult = {
 export type NvdCveCacheDoc = {
   cveId: string
   result: NvdCveResult
+  sourceLanguage?: string
+  comparison?: ReturnType<typeof getComparisonMetadata> & { epss?: number | null }
   fetchedAt: Date
   expiresAt: Date
 }
