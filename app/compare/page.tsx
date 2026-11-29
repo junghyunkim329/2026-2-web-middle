@@ -7,8 +7,14 @@ import { CVE_EXAMPLES, normalizeCveId } from '@/lib/cve-search'
 import type { NvdCveResult } from '@/lib/mongodb'
 
 type ComparisonCve = Pick<NvdCveResult, 'id' | 'cvss' | 'weaknesses'> &
-  ReturnType<typeof getComparisonMetadata> & { epss: number | null }
+  Omit<ReturnType<typeof getComparisonMetadata>, 'productsTruncated'> & {
+    productsTruncated: boolean | null
+    epss: number | null
+  }
 
+type ComparisonEntry = { id: string; cve?: ComparisonCve }
+
+const EXAMPLE_ENTRIES: ComparisonEntry[] = CVE_EXAMPLES.map((id) => ({ id }))
 const MAX_CVES = 4
 const NO_DATA = '자료 없음'
 const ROWS: [string, (cve: ComparisonCve) => ReactNode][] = [
@@ -19,7 +25,17 @@ const ROWS: [string, (cve: ComparisonCve) => ReactNode][] = [
   ['CISA KEV', (cve) => cve.kev ? '등재' : 'NVD 등재 정보 없음'],
   ['Exploit 참고 자료', (cve) => cve.exploitReference ? 'NVD 태그 있음' : '확인되지 않음'],
   ['패치 참고 자료', (cve) => cve.patchReference ? 'NVD 태그 있음' : '확인되지 않음'],
-  ['영향 제품 (CPE)', (cve) => cve.products.join(', ') || NO_DATA],
+  ['영향 제품 (CPE)', (cve) => (
+    <>
+      {cve.products.join(', ') || NO_DATA}
+      {cve.productsTruncated === true && (
+        <span className="mt-1 block">일부 생략 · 전체 목록은 CVE 링크에서 확인하세요.</span>
+      )}
+      {cve.productsTruncated === null && (
+        <span className="mt-1 block">추가 제품이 있을 수 있습니다. CVE 링크에서 확인하세요.</span>
+      )}
+    </>
+  )],
   ['CWE', (cve) => cve.weaknesses.join(', ') || NO_DATA],
 ]
 
@@ -31,47 +47,55 @@ async function fetchComparison(id: string, signal?: AbortSignal) {
 }
 
 export default function ComparePage() {
-  const [cves, setCves] = useState<ComparisonCve[]>([])
+  const [entries, setEntries] = useState(EXAMPLE_ENTRIES)
   const [query, setQuery] = useState('')
-  const [initialLoading, setInitialLoading] = useState(true)
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState<ComparisonEntry | null>(null)
   const [error, setError] = useState('')
+  const [exampleFailed, setExampleFailed] = useState(false)
 
   useEffect(() => {
     const controller = new AbortController()
-    void Promise.allSettled(CVE_EXAMPLES.map((id) => fetchComparison(id, controller.signal))).then((results) => {
-      if (controller.signal.aborted) return
-      const available = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
-      setCves(available)
-      if (available.length !== results.length) setError('일부 예시 CVE를 불러오지 못했습니다. CVE ID로 다시 조회할 수 있습니다.')
-      setInitialLoading(false)
-    })
+    for (const entry of EXAMPLE_ENTRIES) {
+      void fetchComparison(entry.id, controller.signal)
+        .then((cve) => {
+          if (controller.signal.aborted) return
+          setEntries((current) => current.map((item) => item === entry ? { ...entry, cve } : item))
+        })
+        .catch(() => {
+          if (controller.signal.aborted) return
+          setEntries((current) => current.filter((item) => item !== entry))
+          setExampleFailed(true)
+        })
+    }
     return () => controller.abort()
   }, [])
 
   async function addCve(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (initialLoading || adding || cves.length >= MAX_CVES) return
+    if (adding || entries.length >= MAX_CVES) return
     const id = normalizeCveId(query)
     if (!id) {
       setError('CVE ID 형식으로 입력해주세요. 예: CVE-2024-3094')
       return
     }
-    if (cves.some((cve) => cve.id === id)) {
+    if (entries.some((entry) => entry.id === id)) {
       setError('이미 비교 중인 CVE입니다.')
       return
     }
 
+    const entry: ComparisonEntry = { id }
     setError('')
-    setAdding(true)
+    setAdding(entry)
+    setEntries((current) => [...current, entry])
     try {
       const cve = await fetchComparison(id)
-      setCves((current) => [...current, cve])
-      setQuery('')
+      setEntries((current) => current.map((item) => item === entry ? { ...entry, cve } : item))
+      setQuery((current) => current === query ? '' : current)
     } catch (cause) {
+      setEntries((current) => current.filter((item) => item !== entry))
       setError(cause instanceof Error ? cause.message : 'CVE 비교 자료를 불러오지 못했습니다.')
     } finally {
-      setAdding(false)
+      setAdding(null)
     }
   }
 
@@ -91,21 +115,25 @@ export default function ComparePage() {
           placeholder="CVE-2024-3094"
           autoComplete="off"
           maxLength={32}
-          disabled={cves.length >= MAX_CVES}
+          disabled={entries.length >= MAX_CVES}
           className="min-w-0 rounded-md border border-border bg-background px-3 py-2 font-mono text-sm text-foreground focus-visible:outline-primary"
         />
         <button
           type="submit"
-          disabled={initialLoading || adding || cves.length >= MAX_CVES}
+          disabled={Boolean(adding) || entries.length >= MAX_CVES}
           className="inline-flex items-center gap-1.5 rounded-md border border-primary/50 px-3 py-2 font-mono text-xs text-primary hover:bg-primary/10 disabled:opacity-50"
         >
           <Plus className="size-4" /> {adding ? '조회 중' : 'CVE 추가'}
         </button>
       </form>
       {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
-      {initialLoading && <p role="status" className="mt-4 text-sm text-muted-foreground">예시 CVE를 불러오는 중입니다.</p>}
+      {exampleFailed && (
+        <p role="status" className="mt-3 text-sm text-muted-foreground">
+          일부 예시 CVE를 불러오지 못했습니다. CVE ID로 다시 조회할 수 있습니다.
+        </p>
+      )}
 
-      {cves.length > 0 && (
+      {entries.length > 0 && (
         <div className="mt-6 overflow-x-auto rounded-lg border border-border">
           <table className="w-full border-collapse">
             <thead>
@@ -113,26 +141,28 @@ export default function ComparePage() {
                 <th scope="col" className="sticky left-0 z-10 min-w-32 border-b border-r border-border bg-card p-4 text-left font-mono text-xs text-muted-foreground">
                   기준
                 </th>
-                {cves.map((cve) => (
-                  <th key={cve.id} scope="col" className="min-w-48 border-b border-l border-border p-4 text-left align-top">
+                {entries.map((entry) => (
+                  <th key={entry.id} scope="col" className="min-w-48 border-b border-l border-border p-4 text-left align-top">
                     <div className="flex items-center justify-between gap-2">
                       <a
-                        href={'https://nvd.nist.gov/vuln/detail/' + encodeURIComponent(cve.id)}
+                        href={'https://nvd.nist.gov/vuln/detail/' + encodeURIComponent(entry.id)}
                         target="_blank"
                         rel="noreferrer"
                         className="font-mono text-sm font-bold text-accent hover:text-primary"
                       >
-                        {cve.id}
+                        {entry.id}
                       </a>
                       <button
                         type="button"
-                        onClick={() => setCves((current) => current.filter((entry) => entry.id !== cve.id))}
-                        aria-label={cve.id + ' 제거'}
-                        className="text-muted-foreground hover:text-destructive"
+                        onClick={() => setEntries((current) => current.filter((item) => item.id !== entry.id))}
+                        aria-label={entry.id + ' 제거'}
+                        disabled={entry === adding}
+                        className="text-muted-foreground hover:text-destructive disabled:opacity-50"
                       >
                         <X className="size-4" />
                       </button>
                     </div>
+                    {!entry.cve && <p role="status" className="mt-1 text-xs text-muted-foreground">조회 중</p>}
                   </th>
                 ))}
               </tr>
@@ -143,9 +173,9 @@ export default function ComparePage() {
                   <th scope="row" className="sticky left-0 z-10 border-r border-border bg-inherit p-4 text-left font-mono text-xs font-semibold text-foreground">
                     {label}
                   </th>
-                  {cves.map((cve) => (
-                    <td key={cve.id} className="border-l border-border p-4 align-top font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
-                      {render(cve)}
+                  {entries.map(({ id, cve }) => (
+                    <td key={id} className="border-l border-border p-4 align-top font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                      {cve ? render(cve) : '—'}
                     </td>
                   ))}
                 </tr>
@@ -155,7 +185,7 @@ export default function ComparePage() {
         </div>
       )}
 
-      {!initialLoading && cves.length === 0 && (
+      {entries.length === 0 && (
         <p className="mt-6 text-sm text-muted-foreground">비교할 CVE를 추가하세요.</p>
       )}
     </div>

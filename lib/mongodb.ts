@@ -76,7 +76,10 @@ export type NvdCveCacheDoc = {
   cveId: string
   result: NvdCveResult
   sourceLanguage?: string
-  comparison?: ReturnType<typeof getComparisonMetadata> & { epss?: number | null }
+  comparison?: Omit<ReturnType<typeof getComparisonMetadata>, 'productsTruncated'> & {
+    productsTruncated?: boolean
+    epss?: number | null
+  }
   fetchedAt: Date
   expiresAt: Date
 }

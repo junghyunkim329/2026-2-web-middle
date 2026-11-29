@@ -8,7 +8,7 @@ import {
 import { buildCveAnalysisInput, analysisSourceKey, matchSavedAnalysis } from '@/lib/analysis-service'
 import { route } from '@/lib/api'
 import { getCurrentUser } from '@/lib/auth'
-import { getComparisonMetadata, readEpssScore } from '@/lib/cve-comparison'
+import { getComparisonMetadata, MAX_COMPARISON_PRODUCTS, readEpssScore } from '@/lib/cve-comparison'
 import { localizeCveDescription } from '@/lib/cve-translation'
 import { translateCveDescription } from '@/lib/gemini'
 import { normalizeCveId } from '@/lib/cve-search'
@@ -54,13 +54,16 @@ function pickPrimaryMetric(metrics: NvdMetric[] | undefined) {
   return metrics?.find((metric) => metric.type === 'Primary') ?? metrics?.[0]
 }
 
-async function localizeDescription(cveId: string, description: string, sourceLanguage: string | null) {
+async function localizeDescription(
+  { result, sourceLanguage }: NvdCveCacheDoc,
+  aiCache: Awaited<ReturnType<typeof getCveAiCache>>,
+) {
   return localizeCveDescription({
-    cveId,
-    description,
-    sourceLanguage,
+    cveId: result.id,
+    description: result.description,
+    sourceLanguage: sourceLanguage ?? null,
     dependencies: {
-      getCache: getCveAiCache,
+      getCache: async () => aiCache,
       saveTranslation: (id, source, translation) =>
         saveCveAiCache(id, { translationSource: source, translationKo: translation }),
       isBlocked: isGeminiBlocked,
@@ -100,30 +103,43 @@ export const GET = route(async (request) => {
   }
 
   const { nvdCveCache } = await collections()
-  async function respond(record: NvdCveCacheDoc, cached: boolean) {
+  const [cached, user, aiCache] = await Promise.all([
+    nvdCveCache.findOne({ cveId: id }),
+    compare ? null : getCurrentUser(),
+    compare ? null : getCveAiCache(id),
+  ])
+
+  async function respond(record: NvdCveCacheDoc, fromCache: boolean) {
     const { result, comparison } = record
     if (compare && comparison) {
       const epss = comparison.epss === undefined ? await fetchEpss(result.id) : comparison.epss
       if (comparison.epss === undefined && epss !== undefined) {
-        await nvdCveCache.updateOne(
-          { cveId: record.cveId, fetchedAt: record.fetchedAt },
-          { $set: { 'comparison.epss': epss } },
-        )
+        try {
+          await nvdCveCache.updateOne(
+            { cveId: record.cveId, fetchedAt: record.fetchedAt },
+            { $set: { 'comparison.epss': epss } },
+          )
+        } catch {
+          console.warn('Could not update the EPSS cache.')
+        }
       }
       const { id, cvss, weaknesses } = result
-      return NextResponse.json({ cve: { id, cvss, weaknesses, ...comparison, epss: epss ?? null }, cached })
+      // Legacy entries at the cap cannot tell us whether any products were omitted.
+      const productsTruncated = comparison.productsTruncated ??
+        (comparison.products.length >= MAX_COMPARISON_PRODUCTS ? null : false)
+      return NextResponse.json({
+        cve: { id, cvss, weaknesses, ...comparison, productsTruncated, epss: epss ?? null },
+        cached: fromCache,
+      })
     }
 
     const input = buildCveAnalysisInput(result)
-    const user = await getCurrentUser()
-    const analysis = user
-      ? matchSavedAnalysis(await getCveAiCache(result.id), input, analysisSourceKey(input))
-      : null
-    const localized = await localizeDescription(result.id, result.description, record.sourceLanguage ?? null)
+    const analysis = user ? matchSavedAnalysis(aiCache, input, analysisSourceKey(input)) : null
+    const localized = await localizeDescription(record, aiCache)
     return NextResponse.json(
       {
         cve: { ...result, ...localized, references: publicReferences(result.references) },
-        cached,
+        cached: fromCache,
         analysis,
         analysisStatus: user ? (analysis ? 'completed' : 'pending') : 'login_required',
       },
@@ -131,7 +147,6 @@ export const GET = route(async (request) => {
     )
   }
 
-  const cached = await nvdCveCache.findOne({ cveId: id })
   if (cached && cached.expiresAt.getTime() > Date.now() && (!compare || cached.comparison)) {
     return respond(cached, true)
   }
