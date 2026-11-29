@@ -1,14 +1,13 @@
-import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import {
   blockGeminiForCurrentProviderDay,
   getCveAiCache,
+  getSignedInCveCache,
   isGeminiBlocked,
   saveCveAiCache,
 } from '@/lib/ai-store'
 import { buildCveAnalysisInput, analysisSourceKey, matchSavedAnalysis } from '@/lib/analysis-service'
 import { route } from '@/lib/api'
-import { getCurrentUser, SESSION_COOKIE } from '@/lib/auth'
 import { getComparisonMetadata, MAX_COMPARISON_PRODUCTS, readEpssScore } from '@/lib/cve-comparison'
 import { localizeCveDescription } from '@/lib/cve-translation'
 import { translateCveDescription } from '@/lib/gemini'
@@ -104,13 +103,9 @@ export const GET = route(async (request) => {
   }
 
   const { nvdCveCache } = await collections()
-  const authLookup = compare ? null : getCurrentUser()
-  const aiLookup = compare ? null : cookies().then((store) =>
-    store.get(SESSION_COOKIE)?.value ? getCveAiCache(id) : undefined,
-  )
-  // Each original promise still rejects when awaited by the part of the response that needs it.
-  void authLookup?.catch(() => {})
-  void aiLookup?.catch(() => {})
+  const signedInLookup = compare ? null : getSignedInCveCache(id)
+  // A failed speculative lookup must not mask an NVD error if no CVE can be returned.
+  void signedInLookup?.catch(() => {})
 
   async function respond(record: NvdCveCacheDoc, fromCache: boolean) {
     const { result, comparison } = record
@@ -136,22 +131,17 @@ export const GET = route(async (request) => {
       })
     }
 
-    const user = await authLookup
-    let cacheRead: ReturnType<typeof getCveAiCache> | undefined
-    const getCache: typeof getCveAiCache = async (cveId) => {
-      const preloadedCache = await aiLookup
-      return preloadedCache === undefined ? (cacheRead ??= getCveAiCache(cveId)) : preloadedCache
-    }
-
+    const signedIn = await signedInLookup
+    const getCache: typeof getCveAiCache = signedIn ? async () => signedIn.aiCache : getCveAiCache
     const input = buildCveAnalysisInput(result)
-    const analysis = user ? matchSavedAnalysis(await getCache(result.id), input, analysisSourceKey(input)) : null
+    const analysis = signedIn ? matchSavedAnalysis(signedIn.aiCache, input, analysisSourceKey(input)) : null
     const localized = await localizeDescription(record, getCache)
     return NextResponse.json(
       {
         cve: { ...result, ...localized, references: publicReferences(result.references) },
         cached: fromCache,
         analysis,
-        analysisStatus: user ? (analysis ? 'completed' : 'pending') : 'login_required',
+        analysisStatus: signedIn ? (analysis ? 'completed' : 'pending') : 'login_required',
       },
       { headers: { 'Cache-Control': 'private, no-store' } },
     )
