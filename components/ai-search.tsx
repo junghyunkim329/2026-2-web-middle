@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Search, Sparkles } from 'lucide-react'
 import type { CveAnalysis } from '@/lib/analysis-result'
-import { CVE_EXAMPLES, normalizeCveId, updateCveHistory } from '@/lib/cve-search'
+import { normalizeCveId, pickRandomCveExamples, updateCveHistory } from '@/lib/cve-search'
 import type { NvdCveResult } from '@/lib/mongodb'
 
 type AnalysisStatus = 'completed' | 'pending' | 'login_required'
@@ -23,6 +23,7 @@ export function AiSearch() {
   const [analysis, setAnalysis] = useState<CveAnalysis | null>(null)
   const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>('login_required')
   const [history, setHistory] = useState<string[]>([])
+  const [examples, setExamples] = useState<string[]>([])
   const lookupVersion = useRef(0)
   const [analysisError, setAnalysisError] = useState('')
   const [analyzing, setAnalyzing] = useState(false)
@@ -31,12 +32,23 @@ export function AiSearch() {
   const references = [...new Map((result?.references ?? []).map((reference) => [reference.url, reference])).values()]
 
   useEffect(() => {
+    let storedHistory: unknown
     try {
-      setHistory(updateCveHistory(JSON.parse(sessionStorage.getItem(HISTORY_KEY) ?? '[]')))
+      storedHistory = JSON.parse(sessionStorage.getItem(HISTORY_KEY) ?? '[]')
     } catch {
-      // Search still works when browser storage is disabled.
+      // Examples are still available if browser storage cannot be read.
+    }
+
+    const recent = updateCveHistory(storedHistory)
+    if (recent.length) {
+      setHistory(recent)
+    } else {
+      setExamples(pickRandomCveExamples())
     }
   }, [])
+
+  const suggestedIds = history.length ? history : examples
+  const suggestionsLabel = history.length ? '최근 검색' : '예시 CVE'
 
   async function searchCve(value: string) {
     if (loading) return
@@ -156,27 +168,22 @@ export function AiSearch() {
         NVD 데이터베이스에서 CVE ID로 검색합니다.
       </p>
 
-      <div className="mt-4 space-y-2 text-left">
-        {[
-          { label: '예시 CVE', ids: CVE_EXAMPLES },
-          { label: '최근 검색', ids: history },
-        ].filter(({ ids }) => ids.length > 0).map(({ label, ids }) => (
-          <div key={label} role="group" aria-label={label} className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-muted-foreground">{label}</span>
-            {ids.map((id) => (
-              <button
-                key={id}
-                type="button"
-                disabled={loading}
-                onClick={() => void searchCve(id)}
-                className="rounded border border-border px-2 py-1 font-mono text-xs text-foreground hover:border-primary disabled:opacity-50"
-              >
-                {id}
-              </button>
-            ))}
-          </div>
-        ))}
-      </div>
+      {suggestedIds.length > 0 && (
+        <div role="group" aria-label={suggestionsLabel} className="mt-4 flex flex-wrap items-center gap-2 text-left">
+          <span className="text-xs text-muted-foreground">{suggestionsLabel}</span>
+          {suggestedIds.map((id) => (
+            <button
+              key={id}
+              type="button"
+              disabled={loading}
+              onClick={() => void searchCve(id)}
+              className="rounded border border-border px-2 py-1 font-mono text-xs text-foreground hover:border-primary disabled:opacity-50"
+            >
+              {id}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="mt-6 text-left" aria-live="polite">
         {error && (
