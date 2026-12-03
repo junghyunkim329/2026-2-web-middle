@@ -10,6 +10,7 @@ import {
   updateCveHistory,
 } from '@/lib/cve-search'
 import type { NvdCveResult } from '@/lib/mongodb'
+import { NvdSearchDetails } from './nvd-details'
 
 type AnalysisStatus = 'completed' | 'pending' | 'login_required'
 
@@ -313,6 +314,7 @@ export function AiSearch() {
             >
               NVD에서 상세 정보 보기 ↗
             </a>
+            {result.nvdDetails && <NvdSearchDetails data={result.nvdDetails} />}
             <div className="mt-5 border-t border-border pt-5">
               <p className="mb-3 text-sm font-semibold text-foreground">
                 {analysisStatus === 'completed'

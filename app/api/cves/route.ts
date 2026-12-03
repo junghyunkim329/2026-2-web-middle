@@ -12,6 +12,7 @@ import { getComparisonMetadata, MAX_COMPARISON_PRODUCTS, readEpssScore } from '@
 import { localizeCveDescription } from '@/lib/cve-translation'
 import { translateCveDescription } from '@/lib/gemini'
 import { normalizeCveId } from '@/lib/cve-search'
+import { readNvdDetails } from '@/lib/nvd-details'
 import { collections, type NvdCveCacheDoc, type NvdCveResult } from '@/lib/mongodb'
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000
@@ -148,7 +149,7 @@ export const GET = route(async (request) => {
   }
 
   const cached = await nvdCveCache.findOne({ cveId: id })
-  if (cached && cached.expiresAt.getTime() > Date.now() && (!compare || cached.comparison)) {
+  if (cached && cached.expiresAt.getTime() > Date.now() && (compare ? cached.comparison : cached.result.nvdDetails)) {
     return respond(cached, true)
   }
 
@@ -218,6 +219,7 @@ export const GET = route(async (request) => {
     cve.descriptions?.[0] ??
     { lang: 'ko', value: '설명이 제공되지 않았습니다.' }
   const result: NvdCveResult = {
+    nvdDetails: readNvdDetails(cve, metric),
     id: cve.id,
     description: descriptionItem.value,
     translationFailed: false,
