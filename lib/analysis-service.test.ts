@@ -5,11 +5,13 @@ import { GeminiApiError } from './gemini.ts'
 import { AnalysisServiceError, analysisSourceKey, matchSavedAnalysis, runCveAnalysis } from './analysis-service.ts'
 
 const analysis = {
-  summary: '요약',
-  attackConditions: ['조건'],
-  impact: ['영향'],
-  mitigations: ['대응'],
-  caution: '주의',
+  tldr: '요약',
+  attack_scenario: '조건',
+  root_cause: '원인',
+  remediation: '대응',
+  detection_hint: '점검',
+  affected_product: '제품',
+  affected_versions: '버전',
 }
 
 test('a cached analysis still consumes one user use but avoids Gemini', async () => {
@@ -46,6 +48,8 @@ test('stored analysis matches the same original or previously translated input',
   assert.deepEqual(matchSavedAnalysis(cache, current, analysisSourceKey(current)), analysis)
   const changed = { ...current, weaknesses: ['CWE-79'] }
   assert.equal(matchSavedAnalysis(cache, changed, analysisSourceKey(changed)), null)
+  const educational = { ...current, mode: 'educational' } as const
+  assert.equal(matchSavedAnalysis(cache, educational, analysisSourceKey(educational)), null)
   assert.deepEqual(
     matchSavedAnalysis({ ...cache, analysisSourceKey: analysisSourceKey(current) }, current, analysisSourceKey(current)),
     analysis,

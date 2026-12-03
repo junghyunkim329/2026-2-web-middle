@@ -3,16 +3,16 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { Search, Sparkles } from 'lucide-react'
-import type { CveAnalysis } from '@/lib/analysis-result'
+import { ANALYSIS_MODES, ANALYSIS_MODE_LABELS, ANALYSIS_SECTIONS, type AnalysisMode, type CveAnalysis } from '@/lib/analysis-result'
 import {
   normalizeCveId,
   pickRandomCveExamples,
   updateCveHistory,
 } from '@/lib/cve-search'
 import type { NvdCveResult } from '@/lib/mongodb'
+import { DAILY_ANALYSIS_LIMIT } from '@/lib/ai-store-core'
 import { NvdSearchDetails } from './nvd-details'
 
-type AnalysisStatus = 'completed' | 'pending' | 'login_required'
 
 const HISTORY_KEY = 'cvehub:search-history'
 
@@ -22,14 +22,16 @@ function formatDate(value: string) {
   )
 }
 
-export function AiSearch() {
+export function AiSearch({ initialCveId }: { initialCveId?: string }) {
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<NvdCveResult | null>(null)
   const [error, setError] = useState<{ message: string; cveId?: string } | null>(null)
   const [loading, setLoading] = useState(false)
-  const [analysis, setAnalysis] = useState<CveAnalysis | null>(null)
-  const [analysisStatus, setAnalysisStatus] =
-    useState<AnalysisStatus>('login_required')
+  const [analyses, setAnalyses] = useState<Partial<Record<AnalysisMode, CveAnalysis | null>>>({})
+  const [mode, setMode] = useState<AnalysisMode>('practitioner')
+  const [signedIn, setSignedIn] = useState(false)
+  const initialSearch = useRef<string | undefined>(undefined)
+  const analysis = analyses[mode]
   const [history, setHistory] = useState<string[]>([])
   const [examples, setExamples] = useState<string[]>([])
   const searchInput = useRef<HTMLInputElement>(null)
@@ -66,11 +68,11 @@ export function AiSearch() {
   const suggestionsLabel = history.length ? '최근 검색' : '예시 CVE'
 
   async function searchCve(value: string) {
-    if (loading) return
+    if (loading || analyzing) return
     const id = normalizeCveId(value)
     const version = ++lookupVersion.current
     setResult(null)
-    setAnalysis(null)
+    setAnalyses({})
     setAnalysisError('')
     if (!id) {
       setError({ message: 'CVE ID 형식으로 입력해주세요. 예: CVE-2024-3094' })
@@ -84,8 +86,9 @@ export function AiSearch() {
       const response = await fetch(`/api/cves?id=${encodeURIComponent(id)}`)
       const data = (await response.json()) as {
         cve?: NvdCveResult
-        analysis?: CveAnalysis | null
-        analysisStatus?: AnalysisStatus
+        analyses?: Partial<Record<AnalysisMode, CveAnalysis | null>>
+        analysisStatus?: 'available' | 'login_required'
+        remaining?: number | null
         error?: string
       }
       if (!response.ok)
@@ -93,8 +96,9 @@ export function AiSearch() {
       if (!data.cve) throw new Error('올바른 응답을 받지 못했습니다.')
       if (version !== lookupVersion.current) return
       setResult(data.cve)
-      setAnalysis(data.analysis ?? null)
-      setAnalysisStatus(data.analysisStatus ?? 'login_required')
+      setAnalyses(data.analyses ?? {})
+      setSignedIn(data.analysisStatus === 'available')
+      setRemainingAnalyses(data.remaining ?? null)
       const nextHistory = updateCveHistory(history, data.cve.id)
       setHistory(nextHistory)
       try {
@@ -115,10 +119,17 @@ export function AiSearch() {
     }
   }
 
+  useEffect(() => {
+    if (initialCveId && initialSearch.current !== initialCveId) {
+      initialSearch.current = initialCveId
+      void searchCve(initialCveId)
+    }
+  })
+
   async function requestAnalysis() {
     if (
       !result ||
-      analysisStatus !== 'pending' ||
+      !signedIn || analysis ||
       analyzing ||
       analysisBlocked ||
       remainingAnalyses === 0
@@ -132,7 +143,7 @@ export function AiSearch() {
       const response = await fetch('/api/cves/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cveId: result.id }),
+        body: JSON.stringify({ cveId: result.id, mode }),
       })
       const data = (await response.json()) as {
         analysis?: CveAnalysis
@@ -151,8 +162,7 @@ export function AiSearch() {
       }
       setRemainingAnalyses(data.remaining)
       if (version === lookupVersion.current) {
-        setAnalysis(data.analysis)
-        setAnalysisStatus('completed')
+        setAnalyses((previous) => ({ ...previous, [mode]: data.analysis }))
       }
     } catch (cause) {
       if (version === lookupVersion.current) {
@@ -168,7 +178,15 @@ export function AiSearch() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl">
+    <div className={initialCveId ? 'min-w-0' : result || loading ? 'py-6 sm:py-8' : 'py-44 sm:py-58'}>
+      {!initialCveId && (
+        <h1 className={result || loading
+          ? 'mb-4 text-center text-balance font-mono text-2xl font-bold text-foreground sm:text-3xl'
+          : 'mb-10 text-center text-balance font-mono text-4xl font-bold text-foreground sm:text-6xl'}>
+          <span className="text-primary text-glow">CVE</span>를 검색하세요
+        </h1>
+      )}
+      {!initialCveId && <>
       <form
         id="home-cve-search"
         onSubmit={(event) => {
@@ -181,7 +199,7 @@ export function AiSearch() {
           }
           void searchCve(query)
         }}
-        className="flex gap-2 rounded-xl border border-border bg-card p-2 text-left shadow-lg shadow-black/20"
+        className="mx-auto flex max-w-2xl gap-2 rounded-xl border border-border bg-card p-2 text-left shadow-lg shadow-black/20"
       >
         <label className="relative min-w-0 flex-1">
           <span className="sr-only">CVE ID 검색</span>
@@ -198,7 +216,7 @@ export function AiSearch() {
         </label>
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || analyzing}
           className="inline-flex h-12 shrink-0 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-wait disabled:opacity-60"
         >
           <Search className="size-4" />
@@ -206,11 +224,11 @@ export function AiSearch() {
         </button>
       </form>
 
-      {suggestedIds.length > 0 && (
+      {!result && suggestedIds.length > 0 && (
         <div
           role="group"
           aria-label={suggestionsLabel}
-          className="mt-4 flex flex-wrap items-center gap-2 text-left"
+          className="mx-auto mt-4 flex max-w-2xl flex-wrap items-center gap-2 text-left"
         >
           <span className="text-xs text-muted-foreground">
             {suggestionsLabel}
@@ -219,7 +237,7 @@ export function AiSearch() {
             <button
               key={id}
               type="button"
-              disabled={loading}
+              disabled={loading || analyzing}
               onClick={() => void searchCve(id)}
               className="rounded border border-border px-2 py-1 font-mono text-xs text-foreground hover:border-primary disabled:opacity-50"
             >
@@ -228,6 +246,8 @@ export function AiSearch() {
           ))}
         </div>
       )}
+      </>}
+      {initialCveId && loading && <p role="status" className="mt-4 text-sm text-muted-foreground">NVD 데이터를 불러오는 중…</p>}
 
       <div className="mt-6 text-left" aria-live="polite">
         {error && (
@@ -264,6 +284,57 @@ export function AiSearch() {
                 </span>
               )}
             </div>
+            <section className="mt-4 rounded-lg border border-primary/30 bg-primary/5 p-4" aria-labelledby="ai-analysis-heading">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 id="ai-analysis-heading" className="flex items-center gap-2 font-semibold text-primary">
+                  <Sparkles aria-hidden="true" className="size-4" /> AI 취약점 분석
+                </h3>
+                {signedIn && remainingAnalyses !== null && (
+                  <span role="status" className="text-xs text-muted-foreground">오늘 남은 AI 분석 {remainingAnalyses}/{DAILY_ANALYSIS_LIMIT}</span>
+                )}
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label="AI 분석 관점">
+                {ANALYSIS_MODES.map((option) => (
+                  <button key={option} type="button" aria-pressed={mode === option} disabled={analyzing}
+                    onClick={() => { setMode(option); setAnalysisError('') }}
+                    className={mode === option
+                      ? 'rounded-md border border-primary bg-primary/10 px-3 py-2 text-xs font-semibold text-primary'
+                      : 'rounded-md border border-border px-3 py-2 text-xs text-muted-foreground hover:text-foreground'}>
+                    {ANALYSIS_MODE_LABELS[option]}
+                  </button>
+                ))}
+              </div>
+              {!signedIn ? <Link href="/login" className="mt-4 inline-block text-sm text-primary underline">로그인해서 AI 분석하기</Link>
+                : !analysis && (
+                  <button type="button" onClick={requestAnalysis} disabled={analyzing || analysisBlocked || remainingAnalyses === 0}
+                    className="mt-4 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground disabled:opacity-50">
+                    {analyzing ? 'AI 분석 중…' : 'AI 분석 실행'}
+                  </button>
+                )}
+              {analysisError && <p role="alert" className="mt-3 text-sm text-destructive">{analysisError}</p>}
+              {analysis && (
+                <>
+                  <p className="mt-4 break-words text-base font-medium leading-relaxed text-foreground">{analysis.tldr}</p>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    {ANALYSIS_SECTIONS.map(([field, title]) => (
+                      <section key={field} className="min-w-0 rounded-md border border-border bg-card p-3">
+                        <h4 className="text-sm font-semibold text-primary">{title}</h4>
+                        <p className="mt-1 whitespace-pre-line break-words text-sm leading-relaxed text-muted-foreground">{analysis[field]}</p>
+                      </section>
+                    ))}
+                  </div>
+                  {signedIn && (
+                    <Link
+                      href={`/reports/new?cve=${encodeURIComponent(result.id)}&mode=${mode}`}
+                      prefetch={false}
+                      className="mt-4 inline-flex rounded-md border border-primary/40 px-3 py-2 text-sm font-semibold text-primary hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      원데이 리포트에 추가
+                    </Link>
+                  )}
+                </>
+              )}
+            </section>
             {result.translationFailed && (
               <p className="mt-4 text-xs text-warning">
                 한국어 번역에 실패하여 영어 원문을 표시합니다.
@@ -314,85 +385,7 @@ export function AiSearch() {
             >
               NVD에서 상세 정보 보기 ↗
             </a>
-            {result.nvdDetails && <NvdSearchDetails data={result.nvdDetails} />}
-            <div className="mt-5 border-t border-border pt-5">
-              <p className="mb-3 text-sm font-semibold text-foreground">
-                {analysisStatus === 'completed'
-                  ? '분석 완료'
-                  : analysisStatus === 'pending'
-                    ? 'AI 분석 필요'
-                    : 'AI 분석은 로그인 후 확인할 수 있습니다.'}
-              </p>
-              {analysisStatus === 'login_required' && (
-                <Link
-                  href="/login"
-                  className="text-xs text-primary hover:underline"
-                >
-                  로그인
-                </Link>
-              )}
-              <div className="flex flex-wrap items-center gap-3">
-                {analysisStatus === 'pending' && (
-                  <button
-                    type="button"
-                    onClick={requestAnalysis}
-                    disabled={
-                      analyzing || analysisBlocked || remainingAnalyses === 0
-                    }
-                    className="inline-flex items-center gap-2 rounded-lg border border-primary/50 bg-primary/10 px-4 py-2 text-sm font-semibold text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <Sparkles className="size-4" />
-                    {analyzing ? 'AI 분석 중' : 'AI로 추가 분석하기'}
-                  </button>
-                )}
-                {analysisStatus === 'pending' && remainingAnalyses !== null && (
-                  <span className="text-xs text-muted-foreground">
-                    오늘 남은 횟수 {remainingAnalyses}/5
-                  </span>
-                )}
-              </div>
-              {analysisStatus === 'pending' && (
-                <p className="mt-2 text-xs text-muted-foreground">
-                  새 AI 분석은 하루 5회까지 요청할 수 있습니다.
-                </p>
-              )}
-              {analysisError && (
-                <p role="alert" className="mt-3 text-sm text-destructive">
-                  {analysisError}
-                </p>
-              )}
-              {analysis && (
-                <div className="mt-4 space-y-4 rounded-lg border border-primary/20 bg-primary/5 p-4">
-                  <div>
-                    <h3 className="text-sm font-semibold text-primary">
-                      AI 분석 요약
-                    </h3>
-                    <p className="mt-2 text-sm leading-relaxed text-foreground">
-                      {analysis.summary}
-                    </p>
-                  </div>
-                  {[
-                    ['공격 조건', analysis.attackConditions],
-                    ['예상 영향', analysis.impact],
-                    ['대응 방법', analysis.mitigations],
-                  ].map(([title, items]) => (
-                    <div key={title as string}>
-                      <h3 className="text-xs font-semibold text-foreground">
-                        {title}
-                      </h3>
-                      <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-                        {(items as string[]).map((item) => (
-                          <li key={item}>{item}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                  <p className="border-t border-border pt-3 text-xs text-warning">
-                    {analysis.caution}
-                  </p>
-                </div>
-              )}
-            </div>
+            {result.nvdDetails && <NvdSearchDetails data={result.nvdDetails} analysis={analysis} />}
             {references.length > 0 && (
               <ul className="mt-4 space-y-2 border-t border-border pt-4">
                 {references.map((reference) => (

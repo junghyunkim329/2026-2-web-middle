@@ -16,6 +16,12 @@ test('extracts NVD details and filters unsafe or unclassified links', () => {
       { url: 'javascript:void(0)', tags: ['Patch'] },
       { url: 'https://name@example.com/', tags: ['Patch'] },
       { url: 'https://example.com/unclassified' },
+      { url: 'https://example.com/article', tags: ['Press/Media Coverage'] },
+      { url: 'https://example.com/article', tags: ['Press/Media Coverage'] },
+      { url: 'https://example.com/reproduction', tags: ['Press/Media Coverage', 'Patch'] },
+      { url: 'https://example.com/reproduction', tags: ['Exploit'] },
+      { url: 'javascript:void(0)', tags: ['Press/Media Coverage'] },
+      { url: 'https://twitter.com/example/status/1', tags: ['Press/Media Coverage'] },
     ],
   }, { source: 'provider', cvssData: { privilegesRequired: 'NONE' } })
 
@@ -25,6 +31,7 @@ test('extracts NVD details and filters unsafe or unclassified links', () => {
   assert.deepEqual(result.cvss, [{ name: '필요 권한', value: 'NONE' }])
   assert.deepEqual(result.ssvc[0]?.options, [{ key: 'exploitation', value: 'none' }])
   assert.deepEqual(result.advisories, [{ url: 'https://example.com/notice', tags: ['Vendor Advisory', 'Patch'] }])
+  assert.deepEqual(result.newsArticles, ['https://example.com/article'])
 })
 
 test('keeps missing fields empty and preserves CPE version boundaries', () => {
@@ -38,4 +45,5 @@ test('keeps missing fields empty and preserves CPE version boundaries', () => {
   assert.equal(result.kev.added, '')
   assert.deepEqual(result.affected, [])
   assert.deepEqual(result.ssvc, [])
+  assert.deepEqual(result.newsArticles, [])
 })

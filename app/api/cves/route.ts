@@ -7,6 +7,7 @@ import {
   saveCveAiCache,
 } from '@/lib/ai-store'
 import { buildCveAnalysisInput, analysisSourceKey, matchSavedAnalysis } from '@/lib/analysis-service'
+import { ANALYSIS_MODES } from '@/lib/analysis-result'
 import { route } from '@/lib/api'
 import { getComparisonMetadata, MAX_COMPARISON_PRODUCTS, readEpssScore } from '@/lib/cve-comparison'
 import { localizeCveDescription } from '@/lib/cve-translation'
@@ -134,22 +135,25 @@ export const GET = route(async (request) => {
 
     const signedIn = await signedInLookup
     const getCache: typeof getCveAiCache = signedIn ? async () => signedIn.aiCache : getCveAiCache
-    const input = buildCveAnalysisInput(result)
-    const analysis = signedIn ? matchSavedAnalysis(signedIn.aiCache, input, analysisSourceKey(input)) : null
+    const analyses = Object.fromEntries(ANALYSIS_MODES.map((mode) => {
+      const input = buildCveAnalysisInput(result, mode)
+      return [mode, matchSavedAnalysis(signedIn?.aiCache?.analyses?.[mode] ?? null, input, analysisSourceKey(input))]
+    }))
     const localized = await localizeDescription(record, getCache)
     return NextResponse.json(
       {
         cve: { ...result, ...localized, references: publicReferences(result.references) },
         cached: fromCache,
-        analysis,
-        analysisStatus: signedIn ? (analysis ? 'completed' : 'pending') : 'login_required',
+        analyses,
+        analysisStatus: signedIn ? 'available' : 'login_required',
+        remaining: signedIn?.remaining ?? null,
       },
       { headers: { 'Cache-Control': 'private, no-store' } },
     )
   }
 
   const cached = await nvdCveCache.findOne({ cveId: id })
-  if (cached && cached.expiresAt.getTime() > Date.now() && (compare ? cached.comparison : cached.result.nvdDetails)) {
+  if (cached && cached.expiresAt.getTime() > Date.now() && (compare ? cached.comparison : Array.isArray(cached.result.nvdDetails?.officialReferences))) {
     return respond(cached, true)
   }
 

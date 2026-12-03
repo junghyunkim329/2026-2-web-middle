@@ -1,3 +1,5 @@
+import { vendorAdvisoryUrl } from './vendor-evidence.ts'
+
 export type NvdDetails = ReturnType<typeof readNvdDetails>
 
 function record(value: unknown): Record<string, unknown> {
@@ -59,13 +61,24 @@ export function readNvdDetails(value: unknown, metric: unknown) {
     })),
   )
   const advisories = new Map<string, string[]>()
+  const news = new Set<string>()
+  const exploitLinks = new Set<string>()
+  const officialReferences = new Set<string>()
+  const socialHosts = ['twitter.com', 'x.com', 'facebook.com', 'linkedin.com', 'reddit.com']
   for (const entry of list(cve.references)) {
     const reference = record(entry)
-    const tags = list(reference.tags).filter((tag): tag is string => tag === 'Patch' || tag === 'Vendor Advisory')
-    if (!tags.length || typeof reference.url !== 'string') continue
+    if (typeof reference.url !== 'string') continue
     const url = URL.parse(reference.url)
     if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) continue
-    advisories.set(url.href, [...new Set([...(advisories.get(url.href) ?? []), ...tags])])
+    const referenceTags = list(reference.tags)
+    if (referenceTags.includes('Exploit')) exploitLinks.add(url.href)
+    if (vendorAdvisoryUrl(url.href)) officialReferences.add(url.href)
+    if (referenceTags.includes('Press/Media Coverage') &&
+      !socialHosts.some((host) => url.hostname === host || url.hostname.endsWith('.' + host))) {
+      news.add(url.href)
+    }
+    const tags = referenceTags.filter((tag): tag is string => tag === 'Patch' || tag === 'Vendor Advisory')
+    if (tags.length) advisories.set(url.href, [...new Set([...(advisories.get(url.href) ?? []), ...tags])])
   }
   const ssvc = list(record(cve.metrics).ssvcV203).flatMap((entry) => {
     const item = record(entry)
@@ -95,7 +108,10 @@ export function readNvdDetails(value: unknown, metric: unknown) {
       action: label(cve.cisaRequiredAction),
     },
     ssvc: ssvc.slice(0, 5),
-    advisories: [...advisories].sort((a, b) => Number(b[1].includes('Patch')) - Number(a[1].includes('Patch')))
+    newsArticles: [...news].filter((url) => !exploitLinks.has(url)).slice(0, 5),
+    officialReferences: [...officialReferences].filter((url) => !exploitLinks.has(url)).slice(0, 8),
+    advisories: [...advisories].filter(([url]) => !exploitLinks.has(url))
+      .sort((a, b) => Number(b[1].includes('Patch')) - Number(a[1].includes('Patch')))
       .slice(0, 10).map(([url, tags]) => ({ url, tags })),
   }
 }

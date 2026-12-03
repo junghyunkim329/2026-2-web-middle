@@ -10,7 +10,13 @@ import {
 test('validateAnalysisRequest normalizes a valid CVE ID', () => {
   assert.deepEqual(validateAnalysisRequest({ cveId: ' cve-2026-12345 ' }), {
     cveId: 'CVE-2026-12345',
+    mode: 'practitioner',
   })
+})
+
+test('validateAnalysisRequest accepts only supported analysis modes', () => {
+  assert.equal(validateAnalysisRequest({ cveId: 'CVE-2026-12345', mode: 'educational' }).mode, 'educational')
+  assert.throws(() => validateAnalysisRequest({ cveId: 'CVE-2026-12345', mode: '$invalid' }), AnalysisValidationError)
 })
 
 test('validateAnalysisRequest rejects an invalid CVE ID', () => {
@@ -20,28 +26,24 @@ test('validateAnalysisRequest rejects an invalid CVE ID', () => {
   )
 })
 
-test('validateCveAnalysis accepts a complete structured result', () => {
-  const analysis = {
-    summary: '네트워크 헤더 검증 과정에서 발생하는 취약점입니다.',
-    attackConditions: ['조작된 체크섬 메타데이터가 필요합니다.'],
-    impact: ['네트워크 헤더가 손상될 수 있습니다.'],
-    mitigations: ['공식 커널 패치를 적용합니다.'],
-    caution: 'AI 분석이므로 공식 벤더 공지를 함께 확인해야 합니다.',
-  }
+const analysis = {
+  tldr: '실행 환경에 설치된 제품 버전을 확인합니다.',
+  attack_scenario: '문서에 명시된 설정에서 영향을 받습니다.',
+  root_cause: '입력 검증이 누락됐습니다.',
+  remediation: '공식 패치를 적용합니다.',
+  detection_hint: '설치된 패키지 버전을 확인합니다.',
+  affected_product: '테스트 제품',
+  affected_versions: '1.0',
+}
 
+test('validateCveAnalysis accepts a complete structured result', () => {
   assert.deepEqual(validateCveAnalysis(analysis), analysis)
 })
 
-test('validateCveAnalysis rejects empty analysis lists', () => {
+test('validateCveAnalysis rejects empty or non-string fields', () => {
   assert.throws(
     () =>
-      validateCveAnalysis({
-        summary: '요약',
-        attackConditions: [],
-        impact: ['영향'],
-        mitigations: ['대응'],
-        caution: '주의',
-      }),
+      validateCveAnalysis({ ...analysis, attack_scenario: [] }),
     AnalysisValidationError,
   )
 })
@@ -49,14 +51,7 @@ test('validateCveAnalysis rejects empty analysis lists', () => {
 test('validateCveAnalysis rejects unexpected fields', () => {
   assert.throws(
     () =>
-      validateCveAnalysis({
-        summary: '요약',
-        attackConditions: ['조건'],
-        impact: ['영향'],
-        mitigations: ['대응'],
-        caution: '주의',
-        inventedScore: 100,
-      }),
+      validateCveAnalysis({ ...analysis, inventedScore: 100 }),
     AnalysisValidationError,
   )
 })
