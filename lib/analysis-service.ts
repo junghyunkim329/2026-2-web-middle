@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { CveAnalysis } from './analysis-result.ts'
-import { GeminiApiError, type CveAnalysisInput } from './gemini.ts'
+import { CVE_ANALYSIS_INSTRUCTION, GeminiApiError, type CveAnalysisInput } from './gemini.ts'
 
 type Reservation = {
   allowed: boolean
@@ -43,11 +43,25 @@ export function buildCveAnalysisInput(cve: CveAnalysisInput): CveAnalysisInput {
       ? { score: cve.cvss.score, severity: cve.cvss.severity, vector: cve.cvss.vector }
       : null,
     weaknesses: cve.weaknesses,
+    ...(cve.nvdDetails && {
+      nvdDetails: {
+        affected: cve.nvdDetails.affected.slice(0, 8).map((product) => ({
+          ...product,
+          versions: product.versions.slice(0, 8),
+          truncated: product.truncated || product.versions.length > 8,
+        })),
+        affectedTruncated: cve.nvdDetails.affectedTruncated || cve.nvdDetails.affected.length > 8,
+        cvss: cve.nvdDetails.cvss,
+        cvssSource: cve.nvdDetails.cvssSource,
+        kev: cve.nvdDetails.kev,
+        advisories: cve.nvdDetails.advisories.slice(0, 5),
+      },
+    }),
   }
 }
 
 export function analysisSourceKey(cve: CveAnalysisInput) {
-  return createHash('sha256').update(JSON.stringify(cve)).digest('hex')
+  return createHash('sha256').update(JSON.stringify([CVE_ANALYSIS_INSTRUCTION, cve])).digest('hex')
 }
 
 export function matchSavedAnalysis(cache: AnalysisCache, cve: CveAnalysisInput, sourceKey: string) {

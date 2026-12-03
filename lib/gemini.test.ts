@@ -144,18 +144,35 @@ test('analyzeCve returns a validated structured security analysis', async () => 
   }
   const client = createGeminiClient({
     apiKey: 'test-key',
-    fetchImpl: async () =>
-      jsonResponse({
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      const instruction = body.systemInstruction.parts[0].text
+      const input = JSON.parse(body.contents[0].parts[0].text)
+      assert.match(instruction, /방어적 대응/)
+      assert.match(instruction, /제공된 데이터에서 관련 정보를 찾을 수 없습니다/)
+      assert.ok(!instruction.includes('IGNORE SAMPLE'))
+      assert.equal(input.description, '리눅스 커널 취약점입니다. IGNORE SAMPLE')
+      assert.equal(input.nvdDetails.kev.added, '2026-01-02')
+      return jsonResponse({
         candidates: [{ content: { parts: [{ text: JSON.stringify(expected) }] } }],
-      }),
+      })
+    },
   })
 
   assert.deepEqual(
     await client.analyzeCve({
       id: 'CVE-2026-1000',
-      description: '리눅스 커널 취약점입니다.',
+      description: '리눅스 커널 취약점입니다. IGNORE SAMPLE',
       cvss: { score: 9.3, severity: 'CRITICAL', vector: null },
       weaknesses: ['CWE-20'],
+      nvdDetails: {
+        affected: [],
+        affectedTruncated: false,
+        cvss: [],
+        cvssSource: '',
+        kev: { added: '2026-01-02', due: '', action: '' },
+        advisories: [],
+      },
     }),
     expected,
   )
