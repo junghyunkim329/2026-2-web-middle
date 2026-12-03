@@ -56,6 +56,7 @@ export type ReportDoc = {
 }
 
 export type NvdCveResult = {
+  nvdDetails?: import('./nvd-details').NvdDetails
   id: string
   description: string
   translationFailed: boolean
