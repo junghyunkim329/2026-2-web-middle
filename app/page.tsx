@@ -23,14 +23,8 @@ export default function HomePage() {
       <section className="relative overflow-hidden border-b border-border">
         <div className="pointer-events-none absolute inset-0 grid-bg opacity-40" />
         <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/60 to-transparent" />
-        <div className="relative mx-auto max-w-4xl px-4 py-44 text-center sm:px-6 sm:py-58">
-          <h1 className="mt-6 text-balance font-mono text-4xl font-bold leading-tight tracking-tight text-foreground sm:text-6xl">
-            <span className="text-primary text-glow">CVE</span>를 검색하세요
-          </h1>
-
-          <div className="mt-10">
-            <AiSearch />
-          </div>
+        <div className="relative mx-auto max-w-4xl px-4 sm:px-6">
+          <AiSearch />
         </div>
       </section>
 

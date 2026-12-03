@@ -1,5 +1,5 @@
 import { MongoClient, type Db, type ObjectId } from 'mongodb'
-import type { CveAnalysis } from '@/lib/analysis-result'
+import type { AnalysisMode, CveAnalysis } from '@/lib/analysis-result'
 import type { getComparisonMetadata } from '@/lib/cve-comparison'
 
 // ── 컬렉션 문서 타입 ────────────────────────────────────────────
@@ -105,6 +105,7 @@ export type CveAiCacheDoc = {
   translationKo?: string
   analysisSourceKey?: string
   analysis?: CveAnalysis
+  analyses?: Partial<Record<AnalysisMode, { analysisSourceKey: string; analysis: CveAnalysis }>>
   updatedAt: Date
 }
 

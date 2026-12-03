@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { CveAnalysis } from './analysis-result.ts'
+import type { AnalysisMode, CveAnalysis } from './analysis-result.ts'
 import { CVE_ANALYSIS_INSTRUCTION, GeminiApiError, type CveAnalysisInput } from './gemini.ts'
 
 type Reservation = {
@@ -35,10 +35,12 @@ export class AnalysisServiceError extends Error {
   }
 }
 
-export function buildCveAnalysisInput(cve: CveAnalysisInput): CveAnalysisInput {
+export function buildCveAnalysisInput(cve: CveAnalysisInput, mode: AnalysisMode = 'practitioner'): CveAnalysisInput {
   return {
     id: cve.id,
     description: cve.description,
+    lastModified: cve.lastModified,
+    mode,
     cvss: cve.cvss
       ? { score: cve.cvss.score, severity: cve.cvss.severity, vector: cve.cvss.vector }
       : null,

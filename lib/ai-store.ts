@@ -1,7 +1,9 @@
 import { MongoServerError, type ObjectId, type WithId } from 'mongodb'
 import { getActiveSessionLookup } from '@/lib/auth'
-import { createAiStore, type AiStoreBackend } from '@/lib/ai-store-core'
+import { createAiStore, DAILY_ANALYSIS_LIMIT, type AiStoreBackend } from '@/lib/ai-store-core'
+import { dateKeyInZone } from '@/lib/ai-policy'
 import { collections, type CveAiCacheDoc } from '@/lib/mongodb'
+import type { AnalysisMode, CveAnalysis } from '@/lib/analysis-result'
 
 const backend: AiStoreBackend<ObjectId> = {
   async incrementUsageIfBelow(userId, dateKey, limit) {
@@ -71,8 +73,9 @@ export async function getSignedInCveCache(cveId: string) {
   const lookup = await getActiveSessionLookup()
   if (!lookup) return null
 
-  const { filter, sessionCollections: { sessions, users, cveAiCache } } = lookup
-  return sessions.aggregate<{ aiCache: WithId<CveAiCacheDoc> | null }>([
+  const { filter, sessionCollections: { sessions, users, cveAiCache, aiUsage } } = lookup
+  const dateKey = dateKeyInZone(new Date(), 'Asia/Seoul')
+  const result = await sessions.aggregate<{ aiCache: WithId<CveAiCacheDoc> | null; count: number }>([
     { $match: filter },
     { $limit: 1 },
     {
@@ -92,8 +95,27 @@ export async function getSignedInCveCache(cveId: string) {
         as: 'aiCache',
       },
     },
-    { $project: { _id: 0, aiCache: { $ifNull: [{ $arrayElemAt: ['$aiCache', 0] }, null] } } },
+    {
+      $lookup: {
+        from: aiUsage.collectionName,
+        localField: 'userId',
+        foreignField: 'userId',
+        pipeline: [{ $match: { dateKey } }, { $project: { _id: 0, count: 1 } }],
+        as: 'usage',
+      },
+    },
+    {
+      $project: {
+        _id: 0,
+        aiCache: { $ifNull: [{ $arrayElemAt: ['$aiCache', 0] }, null] },
+        count: { $ifNull: [{ $arrayElemAt: ['$usage.count', 0] }, 0] },
+      },
+    },
   ]).next()
+  return result && {
+    aiCache: result.aiCache,
+    remaining: Math.max(0, DAILY_ANALYSIS_LIMIT - result.count),
+  }
 }
 
 export async function saveCveAiCache(
@@ -104,6 +126,15 @@ export async function saveCveAiCache(
   await cveAiCache.updateOne(
     { cveId },
     { $set: { ...patch, updatedAt: new Date() } },
+    { upsert: true },
+  )
+}
+
+export async function saveModeAnalysis(cveId: string, mode: AnalysisMode, analysisSourceKey: string, analysis: CveAnalysis) {
+  const { cveAiCache } = await collections()
+  await cveAiCache.updateOne(
+    { cveId },
+    { $set: { [`analyses.${mode}`]: { analysisSourceKey, analysis }, updatedAt: new Date() } },
     { upsert: true },
   )
 }
