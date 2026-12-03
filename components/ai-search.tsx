@@ -24,13 +24,14 @@ function formatDate(value: string) {
 export function AiSearch() {
   const [query, setQuery] = useState('')
   const [result, setResult] = useState<NvdCveResult | null>(null)
-  const [error, setError] = useState('')
+  const [error, setError] = useState<{ message: string; cveId?: string } | null>(null)
   const [loading, setLoading] = useState(false)
   const [analysis, setAnalysis] = useState<CveAnalysis | null>(null)
   const [analysisStatus, setAnalysisStatus] =
     useState<AnalysisStatus>('login_required')
   const [history, setHistory] = useState<string[]>([])
   const [examples, setExamples] = useState<string[]>([])
+  const searchInput = useRef<HTMLInputElement>(null)
   const lookupVersion = useRef(0)
   const [analysisError, setAnalysisError] = useState('')
   const [analyzing, setAnalyzing] = useState(false)
@@ -71,13 +72,13 @@ export function AiSearch() {
     setAnalysis(null)
     setAnalysisError('')
     if (!id) {
-      setError('CVE ID 형식으로 입력해주세요. 예: CVE-2024-3094')
+      setError({ message: 'CVE ID 형식으로 입력해주세요. 예: CVE-2024-3094' })
       return
     }
 
     setQuery(id)
     setLoading(true)
-    setError('')
+    setError(null)
     try {
       const response = await fetch(`/api/cves?id=${encodeURIComponent(id)}`)
       const data = (await response.json()) as {
@@ -101,11 +102,13 @@ export function AiSearch() {
         // Keep the in-memory history for the current page.
       }
     } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'CVE 조회 중 오류가 발생했습니다.',
-      )
+      setError({
+        message:
+          cause instanceof Error
+            ? cause.message
+            : 'CVE 조회 중 오류가 발생했습니다.',
+        cveId: id,
+      })
     } finally {
       setLoading(false)
     }
@@ -166,8 +169,15 @@ export function AiSearch() {
   return (
     <div className="mx-auto max-w-2xl">
       <form
+        id="home-cve-search"
         onSubmit={(event) => {
           event.preventDefault()
+          const submitter = (event.nativeEvent as SubmitEvent).submitter
+          if (submitter instanceof HTMLButtonElement && submitter.name === 'relatedCve') {
+            searchInput.current?.focus()
+            void searchCve(submitter.value)
+            return
+          }
           void searchCve(query)
         }}
         className="flex gap-2 rounded-xl border border-border bg-card p-2 text-left shadow-lg shadow-black/20"
@@ -176,6 +186,7 @@ export function AiSearch() {
           <span className="sr-only">CVE ID 검색</span>
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <input
+            ref={searchInput}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="CVE-2024-3094"
@@ -219,12 +230,19 @@ export function AiSearch() {
 
       <div className="mt-6 text-left" aria-live="polite">
         {error && (
-          <p
-            role="alert"
-            className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
-          >
-            {error}
-          </p>
+          <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm">
+            <p role="alert" className="text-destructive">{error.message}</p>
+            {error.cveId && (
+              <a
+                href={`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(error.cveId)}`}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-2 inline-flex text-xs text-primary underline underline-offset-4"
+              >
+                NVD에서 {error.cveId} 보기 ↗
+              </a>
+            )}
+          </div>
         )}
         {result && (
           <article className="rounded-xl border border-border bg-card p-5 shadow-lg shadow-black/20 sm:p-6">
