@@ -1,5 +1,6 @@
 import { MongoClient, type Db, type ObjectId } from 'mongodb'
-import type { CveAnalysis } from '@/lib/analysis-result'
+import type { AnalysisMode, CveAnalysis } from '@/lib/analysis-result'
+import type { getComparisonMetadata } from '@/lib/cve-comparison'
 
 // ── 컬렉션 문서 타입 ────────────────────────────────────────────
 // _id는 MongoDB가 자동으로 붙이므로 적지 않는다. (조회 결과는 WithId<…> 타입)
@@ -63,6 +64,7 @@ export type ReportDoc = {
 }
 
 export type NvdCveResult = {
+  nvdDetails?: import('./nvd-details').NvdDetails
   id: string
   description: string
   translationFailed: boolean
@@ -118,6 +120,11 @@ export type CveSourceDoc = {
 export type NvdCveCacheDoc = {
   cveId: string
   result: NvdCveResult
+  sourceLanguage?: string
+  comparison?: Omit<ReturnType<typeof getComparisonMetadata>, 'productsTruncated'> & {
+    productsTruncated?: boolean
+    epss?: number | null
+  }
   fetchedAt: Date
   expiresAt: Date
 }
@@ -142,6 +149,7 @@ export type CveAiCacheDoc = {
   translationKo?: string
   analysisSourceKey?: string
   analysis?: CveAnalysis
+  analyses?: Partial<Record<AnalysisMode, { analysisSourceKey: string; analysis: CveAnalysis }>>
   updatedAt: Date
 }
 

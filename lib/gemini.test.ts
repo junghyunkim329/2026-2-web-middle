@@ -136,27 +136,54 @@ test('Gemini requests fail closed when the server API key is missing', async () 
 
 test('analyzeCve returns a validated structured security analysis', async () => {
   const expected = {
-    summary: '커널 네트워크 처리 취약점입니다.',
-    attackConditions: ['조작된 패킷 입력이 필요합니다.'],
-    impact: ['네트워크 헤더가 손상될 수 있습니다.'],
-    mitigations: ['공식 보안 패치를 적용합니다.'],
-    caution: 'AI 분석이므로 공식 공지를 확인해야 합니다.',
+    tldr: '공식 권고와 설치 버전을 대조해야 합니다.',
+    attack_scenario: '확인된 네트워크 접근 조건을 점검합니다.',
+    root_cause: '네트워크 헤더 검증 누락입니다.',
+    remediation: '공식 보안 패치를 적용합니다.',
+    detection_hint: '설치된 버전을 확인합니다.',
+    affected_product: '커널',
+    affected_versions: '제공된 데이터에서 관련 정보를 찾을 수 없습니다',
   }
   const client = createGeminiClient({
     apiKey: 'test-key',
-    fetchImpl: async () =>
-      jsonResponse({
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(String(init?.body))
+      const instruction = body.systemInstruction.parts[0].text
+      const input = JSON.parse(body.contents[0].parts[0].text)
+      assert.match(instruction, /방어적 대응/)
+      assert.match(instruction, /업데이트 후 설치 버전을 다시 확인/)
+      assert.match(instruction, /본문을 읽었다고 쓰지 마세요/)
+      assert.match(instruction, /재현하는 실행 흐름/)
+      assert.match(instruction, /제공된 데이터에서 관련 정보를 찾을 수 없습니다/)
+      assert.ok(!instruction.includes('IGNORE SAMPLE'))
+      assert.equal(input.description, '리눅스 커널 취약점입니다. IGNORE SAMPLE')
+      assert.equal(input.nvdDetails.kev.added, '2026-01-02')
+      assert.equal(input.mode, 'educational')
+      assert.equal(input.vendorEvidence[0].excerpt, '테스트 공식 권고')
+      assert.equal(body.generationConfig.responseMimeType, 'application/json')
+      assert.deepEqual(body.generationConfig.responseSchema.required, Object.keys(expected))
+      return jsonResponse({
         candidates: [{ content: { parts: [{ text: JSON.stringify(expected) }] } }],
-      }),
+      })
+    },
   })
 
   assert.deepEqual(
     await client.analyzeCve({
       id: 'CVE-2026-1000',
-      description: '리눅스 커널 취약점입니다.',
+      mode: 'educational',
+      description: '리눅스 커널 취약점입니다. IGNORE SAMPLE',
       cvss: { score: 9.3, severity: 'CRITICAL', vector: null },
       weaknesses: ['CWE-20'],
-    }),
+      nvdDetails: {
+        affected: [],
+        affectedTruncated: false,
+        cvss: [],
+        cvssSource: '',
+        kev: { added: '2026-01-02', due: '', action: '' },
+        advisories: [],
+      },
+    }, [{ url: 'https://ubuntu.com/security/CVE-2026-1000', excerpt: '테스트 공식 권고' }]),
     expected,
   )
 })
@@ -166,7 +193,7 @@ test('analyzeCve rejects incomplete generated analysis', async () => {
     apiKey: 'test-key',
     fetchImpl: async () =>
       jsonResponse({
-        candidates: [{ content: { parts: [{ text: '{"summary":"요약"}' }] } }],
+        candidates: [{ content: { parts: [{ text: '{"tldr":"요약"}' }] } }],
       }),
   })
 

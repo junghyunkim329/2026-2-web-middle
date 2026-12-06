@@ -96,16 +96,22 @@ export type CurrentUser = {
   createdAt: Date
 }
 
-// 한 요청 안에서 여러 번 불러도 DB 조회는 한 번만 하도록 cache로 감싼다.
-export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
+export async function getActiveSessionLookup() {
   const token = (await cookies()).get(SESSION_COOKIE)?.value
   if (!token) return null
 
-  const { sessions, users } = await collections()
-  const session = await sessions.findOne({
-    tokenHash: hashToken(token),
-    expiresAt: { $gt: new Date() },
-  })
+  const sessionCollections = await collections()
+  const filter = { tokenHash: hashToken(token), expiresAt: { $gt: new Date() } }
+  return { sessionCollections, filter }
+}
+
+// 한 요청 안에서 여러 번 불러도 DB 조회는 한 번만 하도록 cache로 감싼다.
+export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
+  const lookup = await getActiveSessionLookup()
+  if (!lookup) return null
+
+  const { sessions, users } = lookup.sessionCollections
+  const session = await sessions.findOne(lookup.filter)
   if (!session) return null
 
   const user = await users.findOne({ _id: session.userId })

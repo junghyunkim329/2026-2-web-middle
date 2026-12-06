@@ -1,25 +1,28 @@
-import { createHash } from 'node:crypto'
 import {
   blockGeminiForCurrentProviderDay,
   getCveAiCache,
   isGeminiBlocked,
   refundAnalysisUse,
   reserveAnalysisUse,
-  saveCveAiCache,
+  saveModeAnalysis,
 } from '@/lib/ai-store'
-import { AnalysisValidationError, validateAnalysisRequest } from '@/lib/analysis-result'
-import { AnalysisServiceError, runCveAnalysis } from '@/lib/analysis-service'
+import { AnalysisValidationError, validateAnalysisRequest, type AnalysisMode } from '@/lib/analysis-result'
+import { AnalysisServiceError, analysisSourceKey, buildCveAnalysisInput, runCveAnalysis } from '@/lib/analysis-service'
 import { json, readJsonBody, requireUser, route } from '@/lib/api'
 import { analyzeCve } from '@/lib/gemini'
 import { collections } from '@/lib/mongodb'
 import { HttpError } from '@/lib/validators'
+import { readVendorEvidence } from '@/lib/vendor-evidence'
 
 export const POST = route(async (request) => {
   const user = await requireUser()
   const body = await readJsonBody(request)
   let cveId: string
+  let mode: AnalysisMode
   try {
-    cveId = validateAnalysisRequest(body).cveId
+    const input = validateAnalysisRequest(body)
+    cveId = input.cveId
+    mode = input.mode
   } catch (error) {
     if (error instanceof AnalysisValidationError) throw new HttpError(400, error.message)
     throw error
@@ -27,20 +30,12 @@ export const POST = route(async (request) => {
 
   const { nvdCveCache } = await collections()
   const cachedCve = await nvdCveCache.findOne({ cveId })
-  if (!cachedCve) {
+  if (!cachedCve || cachedCve.expiresAt.getTime() <= Date.now()) {
     throw new HttpError(404, '먼저 해당 CVE를 검색해주세요.')
   }
 
-  const cve = cachedCve.result
-  const analysisInput = {
-    id: cve.id,
-    description: cve.description,
-    cvss: cve.cvss
-      ? { score: cve.cvss.score, severity: cve.cvss.severity, vector: cve.cvss.vector }
-      : null,
-    weaknesses: cve.weaknesses,
-  }
-  const sourceKey = createHash('sha256').update(JSON.stringify(analysisInput)).digest('hex')
+  const analysisInput = buildCveAnalysisInput(cachedCve.result, mode)
+  const sourceKey = analysisSourceKey(analysisInput)
 
   try {
     const result = await runCveAnalysis({
@@ -51,11 +46,18 @@ export const POST = route(async (request) => {
         isBlocked: isGeminiBlocked,
         reserve: reserveAnalysisUse,
         refund: refundAnalysisUse,
-        getCache: getCveAiCache,
+        getCache: async (id) => (await getCveAiCache(id))?.analyses?.[mode] ?? null,
         saveAnalysis: (id, key, analysis) =>
-          saveCveAiCache(id, { analysisSourceKey: key, analysis }),
+          saveModeAnalysis(id, mode, key, analysis),
         blockDaily: blockGeminiForCurrentProviderDay,
-        analyze: analyzeCve,
+        analyze: async (input) => {
+          const details = cachedCve.result.nvdDetails
+          const references = [
+            ...(details?.advisories ?? []),
+            ...(details?.officialReferences ?? []).map((url) => ({ url })),
+          ]
+          return analyzeCve(input, await readVendorEvidence(cveId, references))
+        },
       },
     })
     return json(result)

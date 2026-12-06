@@ -3,12 +3,10 @@ import { notFound } from 'next/navigation'
 import { CVES, getCve } from '@/lib/mock-data'
 import { SeverityBadge, Tag, StatPill } from '@/components/cve-bits'
 import { FavoriteButton } from '@/components/favorite-button'
+import { AiSearch } from '@/components/ai-search'
 import {
   ArrowLeft,
   GitCompare,
-  Sparkles,
-  ShieldCheck,
-  ShieldAlert,
   TerminalSquare,
   FileText,
 } from 'lucide-react'
@@ -71,43 +69,7 @@ export default async function CveDetailPage({
             </Link>
           </div>
 
-          {/* AI analysis */}
-          <section className="mt-8 rounded-xl border border-accent/30 bg-card/60 p-5 box-glow-accent">
-            <div className="flex items-center gap-2">
-              <Sparkles className="size-4 text-accent" />
-              <h3 className="font-mono text-sm font-semibold text-accent">
-                AI 취약점 분석
-              </h3>
-            </div>
-            <p className="mt-3 text-sm leading-relaxed text-foreground">
-              {cve.summary}
-            </p>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <div className="rounded-lg border border-border bg-background/50 p-3">
-                <p className="font-mono text-xs font-semibold text-primary">
-                  공격 시나리오
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  인증되지 않은 공격자가 네트워크를 통해 조작된 요청을 전송,
-                  취약한 처리 로직을 악용하여 대상 시스템에서 임의 코드를
-                  실행합니다.
-                </p>
-              </div>
-              <div className="rounded-lg border border-border bg-background/50 p-3">
-                <p className="font-mono text-xs font-semibold text-primary">
-                  권장 대응
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  최신 패치 적용을 최우선으로 하고, 불가한 경우 취약 기능
-                  비활성화 및 WAF 규칙, 탐지 시그니처로 임시 완화하세요.
-                </p>
-              </div>
-            </div>
-            <p className="mt-3 font-mono text-[11px] text-muted-foreground">
-              AI 생성 요약 · 로그인 사용자는 심층 분석과 탐지 규칙 생성을 이용할
-              수 있습니다.
-            </p>
-          </section>
+          <AiSearch key={cve.id} initialCveId={cve.id} />
 
           {/* CVSS vector */}
           <section className="mt-8">
@@ -129,55 +91,6 @@ export default async function CveDetailPage({
             </div>
           </section>
 
-          {/* affected products */}
-          <section className="mt-8">
-            <h3 className="font-mono text-sm font-semibold text-foreground">
-              영향받는 제품
-            </h3>
-            <ul className="mt-3 divide-y divide-border overflow-hidden rounded-lg border border-border">
-              {cve.products.map((p) => (
-                <li
-                  key={p}
-                  className="flex items-center justify-between gap-2 bg-card px-4 py-3 text-sm"
-                >
-                  <span className="font-mono text-foreground">{p}</span>
-                  {cve.patched ? (
-                    <span className="flex items-center gap-1 text-xs text-primary">
-                      <ShieldCheck className="size-4" /> 패치 제공
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-1 text-xs text-destructive">
-                      <ShieldAlert className="size-4" /> 패치 대기
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </section>
-
-          {/* references */}
-          <section className="mt-8">
-            <h3 className="font-mono text-sm font-semibold text-foreground">
-              참고 자료
-            </h3>
-            <ul className="mt-3 space-y-2 font-mono text-xs">
-              {[
-                'NVD 상세',
-                'CISA KEV 카탈로그',
-                '벤더 보안 권고',
-                'Exploit-DB',
-              ].map((r) => (
-                <li key={r}>
-                  <a
-                    href="#"
-                    className="text-accent underline-offset-2 hover:underline"
-                  >
-                    {r} ↗
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </section>
         </div>
 
         {/* sidebar */}
