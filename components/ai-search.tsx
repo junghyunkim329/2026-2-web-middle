@@ -1,12 +1,9 @@
 // components/ai-search.tsx — 메인 화면 CVE 검색창과 검색 결과 카드 (CVE ID 클릭 시 상세 페이지로 이동)
 'use client'
 
-import { useState, type FormEvent } from 'react'
-import Link from 'next/link'
-import { ArrowUpRight, Search, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { Search, Sparkles } from 'lucide-react'
+import { ArrowUpRight, Search, Sparkles } from 'lucide-react'
 import { ANALYSIS_MODES, ANALYSIS_MODE_LABELS, ANALYSIS_SECTIONS, type AnalysisMode, type CveAnalysis } from '@/lib/analysis-result'
 import {
   normalizeCveId,
@@ -281,9 +278,6 @@ export function AiSearch({ initialCveId }: { initialCveId?: string }) {
                   {result.id}
                   <ArrowUpRight className="size-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
                 </Link>
-              </h2>
-              {result.cvss?.score !== null && result.cvss?.score !== undefined ? (
-                {result.id}
               </h2>
               {result.cvss?.score !== null &&
               result.cvss?.score !== undefined ? (

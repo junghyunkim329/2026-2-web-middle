@@ -13,7 +13,6 @@ import { route } from '@/lib/api'
 import { getComparisonMetadata, MAX_COMPARISON_PRODUCTS, readEpssScore } from '@/lib/cve-comparison'
 import { localizeCveDescription } from '@/lib/cve-translation'
 import { translateCveDescription } from '@/lib/gemini'
-import { collections, type NvdCveResult } from '@/lib/mongodb'
 import { pickDescription } from '@/lib/nvd'
 import { normalizeCveId } from '@/lib/cve-search'
 import { readNvdDetails } from '@/lib/nvd-details'
@@ -224,9 +223,6 @@ export const GET = route(async (request) => {
     cve.descriptions?.find((item) => item.lang === 'en' && item.value.trim()) ??
     cve.descriptions?.[0] ??
     { lang: 'en', value: pickDescription(cve.descriptions) }
-  const localized = await localizeDescription(cve.id, descriptionItem.value, descriptionItem.lang)
-
-    { lang: 'ko', value: '설명이 제공되지 않았습니다.' }
   const result: NvdCveResult = {
     nvdDetails: readNvdDetails(cve, metric),
     id: cve.id,
